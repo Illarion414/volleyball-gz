@@ -6,7 +6,8 @@
 <title>Волейбол Гуанчжоу</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@600;800&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@600;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@600;800&display=swap"></noscript>
 <style>
   :root {
     --white: #FFFFFF; --field: #F2F5F1; --line: #DCE3DD; --muted: #5B6760; --black: #000000;
@@ -475,19 +476,49 @@ function saveNow() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
 
+/* ---------- быстрый старт ----------
+ * Последние карточка, итоги и баланс игрока хранятся на телефоне. При открытии они показываются сразу,
+ * а свежие данные подгружаются параллельно и тихо заменяют старые.
+ */
+const tgUserId = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || 'x';
+const SNAP_KEY = 'vb_snap_' + tgUserId;
+let booted = false, busyN = 0;
+function snapSave() {
+  if (S.role !== 'player') return;
+  const me = S.me ? Object.assign({}, S.me) : null;
+  if (me) delete me.photoNew;
+  store.set(SNAP_KEY, { v: 1, at: Date.now(), today: S.today, me,
+    stats: S.stats && !S.stats.error ? S.stats : null,
+    myBal: S.myBal && !S.myBal.err && !S.myBal.loading && !S.myBal.busy ? S.myBal : null });
+}
+function snapLoad() {
+  const s = store.get(SNAP_KEY, null);
+  if (!s || s.v !== 1 || Date.now() - s.at > 30 * 864e5) return false;
+  S.role = 'player'; S.today = s.today; S.me = s.me; S.stats = s.stats; S.myBal = s.myBal; S.loaded = true;
+  if (!['card', 'me', 'cal', 'board'].includes(S.tab)) S.tab = S.me && S.me.id ? 'me' : 'card';
+  return true;
+}
+
 /* ---------- загрузка ---------- */
 async function load(date) {
   saveNow();
-  S.loaded = false; S.err = null; render();
+  const first = !booted; booted = true;
+  const fast = first && !KEY && snapLoad();
+  if (first && !KEY) loadStats();                     // итоги считаются параллельно с входом, а не после него
+  if (fast && S.me && S.me.id) loadMyBal();
+  if (!fast) { S.loaded = false; S.err = null; }
+  else busyN++;
+  render();
   try {
-    const d = await api('api_load', date || '');
+    const d = await api('api_load', date || '').finally(() => { if (fast) busyN--; });
     S.role = d.role || 'admin';
     S.today = d.today;
     if (S.role === 'player') {
-      S.me = d.me || null; S.loaded = true;
+      S.me = d.me || null; S.loaded = true; S.err = null;
       if (!['card', 'me', 'cal', 'board'].includes(S.tab)) S.tab = S.me && S.me.id ? 'me' : 'card';
-      render(); return;
+      snapSave(); render(); return;
     }
+    if (['card', 'me'].includes(S.tab)) S.tab = 'home';
     S.date = d.date; S.teamSize = d.teamSize || 6;
     S.players = d.players; S.days = d.days || {};
     outbox.filter(o => o.kind === 'player').forEach(o => {
@@ -522,7 +553,8 @@ async function load(date) {
     if (S.type === 'тренировка' && (S.tab === 'teams' || S.tab === 'set')) S.tab = 'att';
     if (S.done) S.tab = S.tab === 'log' ? 'log' : 'sum';
   } catch (e) {
-    S.err = 'Не загрузилось: ' + msg(e);
+    if (fast && S.loaded) toast('Не получилось обновить, показываю последние данные');
+    else S.err = 'Не загрузилось: ' + msg(e);
   }
   render(); flush();
 }
@@ -530,10 +562,11 @@ async function load(date) {
 let statsLoading = false;
 async function loadStats() {
   if (statsLoading) return;
-  statsLoading = true;
-  try { S.stats = await api('api_stats'); } catch (e) { S.stats = { error: msg(e) }; }
-  statsLoading = false;
-  if (S.tab === 'board' || S.tab === 'me') render();
+  statsLoading = true; busyN++;
+  try { S.stats = await api('api_stats'); snapSave(); }
+  catch (e) { if (!S.stats || S.stats.error) S.stats = { error: msg(e) }; }   // старые цифры не стираем из-за сбоя связи
+  statsLoading = false; busyN--;
+  if (S.tab === 'board' || S.tab === 'me') render(); else renderStatus();
 }
 
 // Вкладка «Я» у админа: своя карточка и свои итоги идут от имени Телеграма, а не по ключу.
@@ -701,7 +734,7 @@ function render() {
 
 function renderStatus() {
   const el = $('#status'), n = outbox.length;
-  if (S.role === 'player') { el.className = ''; el.textContent = 'Карточка, итоги и рейтинг'; return; }
+  if (S.role === 'player') { el.className = busyN > 0 ? 'wait' : ''; el.textContent = busyN > 0 ? 'Обновляю данные…' : 'Карточка, итоги и рейтинг'; return; }
   if (!n) { el.className = 'ok'; el.textContent = 'Всё сохранено'; }
   else if (S.offline) { el.className = 'bad'; el.textContent = `Нет связи. Ждут отправки: ${n}`; }
   else { el.className = 'wait'; el.textContent = `Сохраняю… ${n}`; }
@@ -1222,7 +1255,7 @@ async function saveMyCard() {
   try {
     S.me = await api('api_saveMyCard', card);
     toast('Карточка сохранена. До встречи на площадке!');
-    if (S.role === 'player') { S.tab = 'me'; S.stats = null; }
+    if (S.role === 'player') { S.tab = 'me'; S.stats = null; snapSave(); }
     else {   // админ: остаёмся во вкладке «Я» и обновляем себя в списке игроков
       S.self.edit = false; S.self.stats = null; S.stats = null;
       const p = S.players.find(x => x.id === S.me.id);
@@ -1644,9 +1677,14 @@ function viewBal() {
 }
 
 /* Блок «Баланс игр» у игрока в «Моих итогах». */
+let myBalBusy = false;
 async function loadMyBal() {
-  S.myBal = { loading: true };
-  try { S.myBal = await api('api_myBalance'); } catch (e) { S.myBal = { err: balErr(e) }; }
+  if (myBalBusy) return;
+  const had = S.myBal && !S.myBal.err && !S.myBal.loading;
+  if (!had) S.myBal = { loading: true };
+  myBalBusy = true; busyN++;
+  try { S.myBal = await api('api_myBalance'); snapSave(); } catch (e) { if (!had) S.myBal = { err: balErr(e) }; }
+  myBalBusy = false; busyN--;
   render();
 }
 async function myTopup() {
@@ -1689,7 +1727,10 @@ document.addEventListener('click', e => {
   if (!b || b.disabled) return;
   if (b.dataset.tab) {
     S.tab = b.dataset.tab; S.armed = null; S.edit = null; S.bill = null; S.bal = null; S.fromSet = false; S.setEdit = null;
-    if (S.tab === 'board' || S.tab === 'me') { S.stats = null; S.myBal = null; }
+    if (S.tab === 'board' || S.tab === 'me') {   // прошлые цифры видны сразу, свежие подгружаются следом
+      if (S.stats && !S.stats.error) loadStats(); else S.stats = null;
+      if (S.role === 'player' && S.myBal && !S.myBal.err && !S.myBal.loading) loadMyBal(); else if (S.myBal && S.myBal.err) S.myBal = null;
+    }
     if (S.tab === 'self') { S.self.stats = null; S.self.edit = false; }
     if (S.tab === 'cal' || S.tab === 'home') { S.calData = null; S.calSel = ''; S.calM = null; Object.keys(dayCache).forEach(k => delete dayCache[k]); }   // свежие данные, открываем на последнем дне
     render(); window.scrollTo(0, 0); return;
