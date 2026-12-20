@@ -231,7 +231,7 @@
   .big.bal svg { background: var(--green-soft); color: var(--green-ink); }
   .bacts { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 14px; border-bottom: 1px solid var(--line); }
   .bacts:last-child { border-bottom: 0; }
-  .mini { flex: 0 0 auto; width: auto; min-height: 40px; white-space: nowrap; border: 0; border-radius: 11px; padding: 10px 13px; font-size: 14px; line-height: 1.2; font-weight: 600; background: var(--field); color: var(--black); }
+  .mini { flex: 0 0 auto; max-width:100%; overflow-wrap:anywhere; width: auto; min-height: 40px; white-space: normal; border: 0; border-radius: 11px; padding: 10px 13px; font-size: 14px; line-height: 1.2; font-weight: 600; background: var(--field); color: var(--black); }
   .mini.go { background: var(--green); color: var(--white); }
   .mini.bad { background: var(--red-soft); color: var(--red); }
   .mini.armed { background: var(--red); color: var(--white); }
@@ -898,6 +898,7 @@ function viewSum() {
     <span class="xp">+${p.xp} XP</span></div>`).join('');
   return { action: `<button class="btn" data-a="fix">Внести корректировки</button>`, html: `
     <h2>Итоги игры</h2>
+    <button class="btn inline" data-a="sumFinance">Сверить финансы</button>
     <p class="lead">${s.sets} ${plural(s.sets, 'сет', 'сета', 'сетов')} · ${s.players.length} ${plural(s.players.length, 'человек', 'человека', 'человек')}. Игра завершена, игроки уже видят итоги и рейтинг.</p>
     ${S.armed === 'fix' ? fixChoice() : ''}
     <div class="panel">${rows || '<div class="empty">Наших в этот день не было</div>'}</div>
@@ -1597,16 +1598,16 @@ const BK_LABEL = { 'спросили': ['wait', 'ждём ответ'], 'под�
 const balErr = e => msg(e).replace(/^.*ОШИБКА:\s*/, '');
 const gamesWord = n => `${n} ${plural(n, 'игра', 'игры', 'игр')}`;
 
-async function openBal() {
+async function openBal(auditDate) {
   S.bal = { st: null, busy: true, err: '', sel: '', armed: '', other: '', manual: false };
   render(); window.scrollTo(0, 0);
-  try { S.bal.st = await api('api_balances'); } catch (e) { S.bal.err = balErr(e); }
+  try { S.bal.st = auditDate ? await api('api_finance','view','',auditDate) : await api('api_balances'); } catch (e) { S.bal.err = balErr(e); }
   if (S.bal) { S.bal.busy = false; render(); }
 }
 async function balCall(fn, ...args) {
   if (!S.bal || S.bal.busy) return;
   S.bal.busy = true; S.bal.armed = ''; render();
-  try { const st = await api(fn, ...args); if (S.bal) { S.bal.st = st; S.bal.cash = ''; S.bal.otherVal = ''; } if (st.note) toast(st.note); }
+  try { const st = await api(fn, ...args); if (S.bal) { S.bal.st = st; S.bal.token=null; S.bal.cash = ''; S.bal.otherVal = ''; } if (st.note) toast(st.note); }
   catch (e) { toast(balErr(e)); }
   if (S.bal) { S.bal.busy = false; render(); }
 }
@@ -1617,8 +1618,61 @@ function balArm(k, fn) {
 }
 function opRow(o, withName) {
   const title = o.type === 'игра' ? `Игра ${dateTitle(o.game)}` : o.type === 'возврат брони' ? `Возврат за ${dateTitle(o.game)}` : o.type === 'пополнение' ? 'Пополнение' : (o.note || 'Корректировка');
-  return `<div class="oprow"><span>${withName ? esc(o.name) + ' · ' : ''}${esc(title)}<small>${esc(o.at)}${o.note && o.type !== 'корректировка' ? ' · ' + esc(o.note) : ''}</small></span>
+  return `<div class="oprow"><span>${withName ? esc(o.name) + ' · ' : ''}${esc(title)}<small>${esc(o.at)}${o.note && o.type !== 'корректировка' ? ' · ' + esc(o.note.replace(/ #[a-z0-9-]+$/,'')) : ''}</small></span>
     <b class="${o.amount > 0 ? 'plus' : ''}">${o.amount > 0 ? '+' : ''}${o.amount} ¥</b></div>`;
+}
+
+const modes={auto:'Через Сергея',self:'Самостоятельно',request:'По запросу'};
+function financeButton(a,label,id='',t='',primary=false,disabled=false){
+  return `<button class="mini${primary?' go':''}" data-a="${a}" data-id="${esc(id)}" data-t="${esc(t)}" ${disabled?'disabled':''}>${esc(label)}</button>`;
+}
+function modeButtons(p,admin){
+  return Object.entries(modes).map(([key,label])=>financeButton(admin?'adminMode':'myMode',label,p.id||'',key,key===p.mode,key===p.mode || (admin?S.bal.busy:p.busy))).join('');
+}
+function myModes(m){
+  if(!m.mode)return '';
+  return `<div class="panel pad"><b>Как я записываюсь</b><div class="bacts">${modeButtons(m,false)}</div>
+    <p class="lead">${m.mode==='auto'?'Бот предложит место и напомнит о пополнении.':m.mode==='self'?'Место оплачиваю в приложении площадки. Без напоминаний о пополнении.':'Опрос придёт только по моему запросу.'} Смена режима не отменяет бронь.</p>
+    ${m.canAsk?financeButton('myMode','Запросить место на '+dateTitle(m.next),'','once',false,m.busy):''}
+    ${m.debt?`<p class="warn">Долг за игры · ${m.debt} ¥. Следующее пополнение сначала погасит долг.</p>${financeButton('myMode','Возместить '+m.debt+' ¥','','debt',true,m.busy||m.request?.status==='чек на проверке')}`:''}</div>`;
+}
+async function changeMyMode(choice){
+  if(S.myBal.busy)return;
+  S.myBal.busy=true;render();
+  try{ S.myBal=await api('api_myFinance',choice);snapSave();toast(['once','debt'].includes(choice)?'Проверь чат с ботом':'Режим сохранён'); }
+  catch(e){S.myBal.busy=false;toast(balErr(e));}
+  render();
+}
+function auditHtml(st){
+  if(!st.today)return '';
+  const g=st.audit,r=st.report,b=S.bal;
+  const row=x=>{
+    const line=`${x.came?'Играл':'Нет в составе'} · ${x.paid} ¥`;
+    const action=(op,label,who='')=>{
+      const code=[op,x.id,who].join('|');
+      return financeButton('resolve',b.armed===code?'Подтвердить · '+label:label,x.id,op+'|'+who,b.armed===code,b.busy);
+    };
+    const balance=v=>v<0?'долг '+(-v):'остаток '+v;
+    const options=g.locked?'':[
+      x.canCharge?action('charge',(x.net<x.price?'Я оплатил · ':'Списать ')+x.price+' ¥ → '+balance(x.net-x.price)+' ¥'):'',
+      x.came && !x.paid && !x.mark.startsWith('вместо ')?action('сам','Оплатил сам'):'',
+      x.canCharge?g.list.filter(y=>!y.came && y.refundable).map(y=>action('replace','Вместо '+y.name,y.id)).join(''):'',
+      x.refundable?action('refund','Вернуть на баланс '+x.price+' ¥'):'',
+      x.refundable && !x.came?action('неявка','Оставить списание'):'',
+      x.issue==='Проверить покупку'?action('куплено','Место куплено'):'',
+      x.issue?action('уточнить','Уточнить позже'):''
+    ].join('');
+    const mark=x.mark.replace(/^(вместо |замена )(.+)$/,(_,v,id)=>v+(g.list.find(y=>y.id===id)?.name||id));
+    return `<div class="panel pad"><b>${esc(x.name)}</b><p>${line} · ${balance(x.net)} ¥</p>
+      ${mark?esc(mark):''}${x.issue?`<div class="warn">${esc(x.issue)}</div>`:''}
+      ${options?`<div class="bacts">${options}</div>`:''}</div>`;
+  };
+  return `<p class="sub-h">Сверка · долги ${st.debt} ¥</p><div class="panel pad">
+    <div class="bacts"><input aria-label="Дата игры" id="gameCheck" type="date" max="${st.today}" value="${g?.date||S.date||st.today}">${financeButton('gameCheck','Сверить игру','','',true,b.busy)}</div>
+    <div class="bacts"><input aria-label="Месяц" id="monthCheck" type="month" max="${st.today.slice(0,7)}" value="${r?.month||st.today.slice(0,7)}">${financeButton('monthCheck','Пересчитать месяц','','',false,b.busy)}</div>
+    ${st.issues.length?'Не доставлено · '+esc(st.issues.join(', ')):''}</div>
+    ${r?`<div class="panel pad" style="white-space:pre-wrap">${esc([r.text,...r.issues,...r.details].join('\\n'))}</div>`:''}
+    ${g?`<p class="sub-h">${esc(dateTitle(g.date))} · пришли ${g.count} · проверить ${g.list.filter(x=>x.issue).length}</p><p class="lead">${g.locked?'Архив · только просмотр':'Нажми дважды для подтверждения. Замена сохраняет оплату исходного игрока.'}</p>${g.list.map(row).join('')}`:''}`;
 }
 
 function viewBal() {
@@ -1637,16 +1691,16 @@ function viewBal() {
   g.list.forEach(x => { booked[x.id] = x.status; });
   const yes = g.list.filter(x => x.status === 'подтвердил'), noSeat = yes.filter(x => !x.seat).length;
   const books = g.list.map(x => {
-    const l = BK_LABEL[x.status] || ['', x.status];
+    const l = BK_LABEL[x.status] || ['bad', x.status];
     return `<div class="brow${x.status === 'подтвердил' ? ' open' : ''}"><span class="nm">${esc(x.name)}${x.seat ? '<small>место занято, игрок знает</small>' : ''}</span><span class="chip ${l[0]}">${l[1]}</span></div>
-      ${x.status === 'подтвердил' ? `<div class="bacts"><button class="mini bad${cls('off' + x.id)}" data-a="balOff" data-id="${esc(x.id)}" ${dis}>${arm('off' + x.id, `Снять и вернуть ${st.price} ¥?`, 'Снять бронь')}</button></div>` : ''}`;
+      ${x.status === 'подтвердил' ? `<div class="bacts">${!x.seat?financeButton('seatOne',b.armed==='seat'+x.id?'Подтвердить покупку?':'Место куплено · '+(x.fee||st.price)+' ¥',x.id,'',true,b.busy):''}<button class="mini bad${cls('off' + x.id)}" data-a="balOff" data-id="${esc(x.id)}" ${dis}>${arm('off' + x.id, `Снять и вернуть ${x.fee||st.price} ¥?`, 'Снять бронь')}</button></div>` : ''}`;
   }).join('');
   const people = st.players.slice().sort((x, y) => (y.member - x.member) || x.name.localeCompare(y.name, 'ru')).map(p => {
     const open = b.sel === p.id, canBook = p.balance >= st.price && booked[p.id] !== 'подтвердил';
-    return `<button class="brow${open ? ' open' : ''}" ${b.manual ? `data-a="balSel" data-id="${esc(p.id)}"` : 'disabled'}><span class="nm">${esc(p.name)}${p.bot ? '' : '<small class="miss">нет в боте</small>'}</span>
+    return `<button class="brow${open ? ' open' : ''}" ${b.manual ? `data-a="balSel" data-id="${esc(p.id)}"` : 'disabled'}><span class="nm">${esc(p.name)}<small>${modes[p.mode]||''}${p.debt?' · долг '+p.debt+' ¥':''}</small>${p.bot ? '' : '<small class="miss">нет в боте</small>'}</span>
         <span class="sum">${p.member ? p.balance + ' ¥' : 'без баланса'}${p.member ? `<small>${p.games ? 'на ' + gamesWord(p.games).replace('игра', 'игру') : 'на игру не хватает'}</small>` : ''}</span></button>
       ${open ? `<div class="bacts">
-        <button class="mini${cls('qr' + p.id)}" data-a="balQr" data-id="${esc(p.id)}" ${p.bot ? dis : 'disabled'}>${arm('qr' + p.id, 'Отправить QR игроку?', `QR на пополнение, ${st.packSum} ¥`)}</button>
+        ${p.mode?modeButtons(p,true):''}<button class="mini${cls('qr' + p.id)}" data-a="balQr" data-id="${esc(p.id)}" ${p.bot ? dis : 'disabled'}>${arm('qr' + p.id, 'Отправить QR игроку?', `QR на пополнение, ${st.packSum} ¥`)}</button>
         ${canBook ? `<button class="mini${cls('book' + p.id)}" data-a="balBook" data-id="${esc(p.id)}" ${dis}>${arm('book' + p.id, `Списать ${st.price} ¥ и записать?`, `Бронь на ${gd}`)}</button>` : ''}
         <input id="f_cash" type="number" inputmode="numeric" min="1" placeholder="Сумма, ¥" value="${esc(b.cash || '')}">
         <button class="mini go${b.armed.indexOf('balCash' + p.id) === 0 ? ' armed' : ''}" data-a="balCash" data-id="${esc(p.id)}" ${dis}>${b.armed.indexOf('balCash' + p.id) === 0 ? `Внести ${esc(b.cash)} ¥?` : 'Внести наличные'}</button>
@@ -1654,6 +1708,7 @@ function viewBal() {
   }).join('');
   const checks = st.requests.filter(r => r.status === 'чек на проверке').length, silent = g.list.filter(x => x.status === 'спросили').length;
   const todo = [];
+  if(g.list.some(x=>x.status==='Проверить списание'))todo.push('⛔ Есть расхождения. Покупай только проверенные места.');
   if (checks) todo.push(`💳 <b>Проверь ${checks} ${plural(checks, 'чек', 'чека', 'чеков')}</b> и зачисли деньги. Они ниже, в «Пополнения ждут тебя».`);
   if (noSeat) todo.push(`🏐 <b>Займи ${plural(noSeat, 'место', 'места', 'мест')} ${noSeat} ${plural(noSeat, 'игроку', 'игрокам', 'игрокам')}</b> на ${esc(gd)} в китайском приложении, потом нажми кнопку.
     <button class="btn inline go${cls('seat')}" data-a="balSeat" ${dis}>${arm('seat', `Написать ${noSeat} ${plural(noSeat, 'игроку', 'игрокам', 'игрокам')} «место за тобой»?`, `Места занял, сообщить игрокам (${noSeat})`)}</button>`);
@@ -1665,13 +1720,14 @@ function viewBal() {
     <p class="sub-h">Что сделать сейчас</p>
     <div class="panel pad todo">${todo.map(x => `<div class="trow2">${x}</div>`).join('')}</div>
     ${reqs ? `<p class="sub-h">Пополнения ждут тебя</p><div class="panel pad">${reqs}</div>` : ''}
+    ${auditHtml(st)}
     <p class="sub-h">Брони на ${esc(gd)}</p>
     <p class="lead">${g.closed ? 'Приём ответов закрыт, можно бронировать.' : `Бот спрашивает в субботу вечером, ответы до воскресенья ${g.closeHour}:00.`} Подтвердили: ${yes.length}</p>
     <div class="panel pad">${books || '<div class="empty">Опрос на эту игру ещё не рассылался</div>'}</div>
     <p class="sub-h">Балансы игроков</p>
     <div class="panel pad">${people || '<div class="empty">Игроков пока нет</div>'}</div>
     <button class="btn inline" data-a="balManual">${b.manual ? 'Скрыть ручные операции' : 'Ручные операции'}</button>
-    ${b.manual ? '<p class="lead" style="margin-top:10px">Для исключений: нажми на игрока выше. QR на пополнение, бронь по просьбе в WeChat, наличные, возврат денег.</p>' : ''}
+    ${b.manual ? '<p class="lead" style="margin-top:10px">Для исключений: нажми на игрока выше. Измени режим записи, отправь QR, оформи бронь или внеси деньги.</p>' : ''}
     <p class="sub-h">Последние операции</p>
     <div class="panel pad">${st.ops.map(o => opRow(o, true)).join('') || '<div class="empty">Операций пока нет</div>'}</div>` };
 }
@@ -1700,14 +1756,16 @@ function myBalHtml() {
   const m = S.myBal, head = '<p class="sub-h">Баланс игр</p>';
   if (m.loading) return `${head}<div class="panel pad">Загружаю…</div>`;
   if (m.err) return `${head}<div class="panel pad"><div class="warn">${esc(m.err)}</div></div>`;
-  const bk = m.booking, bl = bk && {
+  const bk = m.mode!=='auto' && ['не хватает баланса','спросили'].includes(m.booking?.status)?null:m.booking, bl = bk && {
     'подтвердил': bk.seat ? `✅ Место на ${dateTitle(bk.date)} забронировано за тобой` : `✅ Бронь на ${dateTitle(bk.date)} подтверждена, Сергей занимает место`,
     'спросили': `Бот ждёт твой ответ про игру ${dateTitle(bk.date)}. Ответь в чате с ботом`,
+    'Проверить списание':'Свяжись с Сергеем для сверки оплаты',
+    'самостоятельно':'На эту игру записываешься самостоятельно',
     'не хватает баланса': `На игру ${dateTitle(bk.date)} не хватает баланса`,
     'отказался': `Игру ${dateTitle(bk.date)} ты пропускаешь` }[bk.status];
   const req = m.request ? (m.request.status === 'чек на проверке' ? `Чек на ${m.request.amount} ¥ на проверке у Сергея` : `Ждём чек на ${m.request.amount} ¥. Пришли скриншот в чат с ботом`) : '';
   const intro = m.member ? '' : `<p class="lead">Не успеваешь занять место в китайском приложении? Пополни баланс на ${gamesWord(m.pack).replace('игра', 'игру')}, и Сергей будет бронировать место за тебя. Каждую субботу вечером бот спросит, идёшь ли ты на следующую игру.</p>`;
-  return `${head}${intro}
+  return `${head}${myModes(m)}${m.mode && m.mode!=='auto'?'':intro}
     <div class="balhero"><b>${m.balance} ¥</b><span>${m.games ? 'хватит на ' + gamesWord(m.games).replace('игра', 'игру') : 'на игру не хватает'} · игра ${m.price} ¥</span></div>
     ${bl ? `<div class="panel pad">${esc(bl)}</div>` : ''}${req ? `<div class="panel pad">${esc(req)}</div>` : ''}
     ${m.request && m.request.status === 'чек на проверке' ? '' : `<button class="btn go" data-a="myTop" ${m.busy ? 'disabled' : ''}>${m.request ? 'Прислать QR ещё раз' : `Пополнить на ${gamesWord(m.pack).replace('игра', 'игру')}, ${m.packSum} ¥`}</button>`}
@@ -1745,6 +1803,16 @@ document.addEventListener('click', e => {
   switch (a) {
     case 'reload': load(S.date); break;
     case 'bal': openBal(); break;
+    case 'myMode': changeMyMode(t);break;
+    case 'adminMode': balCall('api_finance','mode',id,'',t);break;
+    case 'sumFinance': openBal(S.date);break;
+    case 'seatOne': balArm('seat'+id,()=>balCall('api_bookingSeat',S.bal.st.game.date,id));break;
+    case 'gameCheck': balCall('api_finance','view','',$('#gameCheck').value);break;
+    case 'monthCheck': balCall('api_finance','month','',$('#monthCheck').value);break;
+    case 'resolve': {
+      const g=S.bal.st.audit,x=g.list.find(x=>x.id===id),[op,who]=t.split('|');
+      balArm([op,id,who].join('|'),()=>balCall('api_finance',op,id,g.date,who,x.net,x.price));break;
+    }
     case 'balClose': S.bal = null; render(); window.scrollTo(0, 0); break;
     case 'balRefresh': balCall('api_balances'); break;
     case 'balManual': S.bal.manual = !S.bal.manual; S.bal.sel = ''; render(); break;
@@ -1761,7 +1829,9 @@ document.addEventListener('click', e => {
       const n = Math.round(Number(S.bal.cash || ($('#f_cash') || {}).value));
       S.bal.cash = n > 0 ? String(n) : '';
       if (!(n > 0)) { toast('Введи сумму'); break; }
-      balArm(a + id + n, () => balCall('api_balanceAdjust', id, a === 'balCash' ? n : -n, a === 'balCash' ? 'внесено наличными' : 'возврат денег'));
+      const signature=[a,id,n].join('|');
+      if(S.bal.token?.signature!==signature)S.bal.token={signature,key:crypto.randomUUID()};
+      balArm(a + id + n, () => balCall('api_balanceAdjust', id, a === 'balCash' ? n : -n, a === 'balCash' ? 'внесено наличными' : 'возврат денег',S.bal.token.key));
       break;
     }
     case 'myTop': myTopup(); break;
