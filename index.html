@@ -349,6 +349,19 @@
     background: var(--black); color: var(--white); border-radius: 14px; padding: 13px 16px; font-size: 15px;
     opacity: 0; transform: translateY(8px); transition: all .2s; pointer-events: none; }
   .toast.show { opacity: 1; transform: none; }
+  .auditPick { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; }
+  .auditPick button[data-a=pickAudit] { border:none; border-radius:12px; background:var(--field); padding:10px; text-align:left; font:600 15px/1.25 var(--text); color:var(--black); position:relative; }
+  .auditPick small { font-size:12px; display:block; color:var(--muted); margin-bottom:3px; }
+  .auditPick button span { position:absolute;right:10px;top:7px;color:var(--muted) }
+  .auditSheet { max-height:92dvh; overflow:auto; overscroll-behavior:contain; }
+  .auditSheet .day:disabled {opacity:1}
+  .auditSheet .day:disabled:not(.k-g,.k-tr,.today) {color:var(--muted)}
+  .auditSheet .arw:disabled {opacity:.35}
+  .auditSheet label {display:block;margin:16px 0;font-weight:600;font-size:15px}
+  .auditSheet select,.auditSheet input:not([type=checkbox]) {display:block;width:100%;background:var(--field);color:var(--black);padding:12px;border-radius:12px;font:16px var(--text);border:0;margin-top:6px}
+  .auditSheet .notifyChoice { display:flex; align-items:center;gap:8px }
+  .auditSheet input[type=checkbox] {width:21px;height:21px;accent-color:var(--green)}
+  .auditSheet .bacts .go {flex:1 1 180px}
 </style>
 </head>
 <body>
@@ -1560,7 +1573,7 @@ function monthGrid(y, m, action, sel, info) {
     const d = new Date(y, m, 1 - start + i);
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const t = info(iso), kind = t ? (t.type === 'тренировка' ? 'k-tr' : 'k-g') + (t.hollow ? ' hollow' : '') : '';
-    cells.push(`<button class="day ${d.getMonth() !== m ? 'out' : ''} ${iso === S.today ? 'today' : ''} ${iso === sel ? 'sel' : ''} ${kind}" data-a="${action}" data-d="${iso}">
+    cells.push(`<button class="day ${d.getMonth() !== m ? 'out' : ''} ${iso === S.today ? 'today' : ''} ${iso === sel ? 'sel' : ''} ${kind}" data-a="${action}" data-d="${iso}" ${action==="auditDay" && (S.cal.audit==="month" || t?.type!=="игра" || iso>S.bal.st.today)?"disabled":""}>
       <span>${d.getDate()}</span></button>`);
   }
   return cells.join('');
@@ -1570,6 +1583,8 @@ const WEEK_HEAD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(d
 
 function renderCal() {
   const o = $('#overlay');
+  if(S.bal?.adjust)return archiveSheet(o,S.bal);
+  if(S.cal?.audit && S.bal)return auditCalendar(o);
   if (!S.cal) { setHTML(o, ''); return; }
   const { y, m } = S.cal;
   const title = monthTitle(y, m);
@@ -1606,7 +1621,7 @@ async function openBal(auditDate) {
 }
 async function balCall(fn, ...args) {
   if (!S.bal || S.bal.busy) return;
-  S.bal.busy = true; S.bal.armed = ''; render();
+  S.bal.busy = true; S.bal.unlocked=''; S.bal.armed = ''; render();
   try { const st = await api(fn, ...args); if (S.bal) { S.bal.st = st; S.bal.token=null; S.bal.cash = ''; S.bal.otherVal = ''; } if (st.note) toast(st.note); }
   catch (e) { toast(balErr(e)); }
   if (S.bal) { S.bal.busy = false; render(); }
@@ -1643,6 +1658,62 @@ async function changeMyMode(choice){
   catch(e){S.myBal.busy=false;toast(balErr(e));}
   render();
 }
+function auditDates(st){
+  return Object.keys(S.days).filter(d=>d<=st.today && S.days[d]==='игра').sort().reverse();
+}
+function auditPicker(st){
+  const b=S.bal,day=st.audit?.date||b.checkDay||auditDates(st)[0],month=st.report?.month||b.checkMonth||st.today.slice(0,7);
+  const [y,m]=month.split('-').map(Number);
+  return `<div class="auditPick">
+    <button data-a="pickAudit" data-t="game" data-d="${day||st.today}" ${b.busy?'disabled':''}><small>Дата игры</small>${day?dateTitle(day)+' '+day.slice(0,4):'Выбрать игру'} <span>⌄</span></button>
+    ${financeButton('gameCheck','Сверить игру',day||'','',true,b.busy)}
+    <button data-a="pickAudit" data-t="month" data-d="${month}-01" ${b.busy?'disabled':''}><small>Месяц</small>${monthTitle(y,m-1)} <span>⌄</span></button>
+    ${financeButton('monthCheck','Пересчитать месяц',month,'',false,b.busy)}
+  </div>`;
+}
+function archiveButtons(g,x,b){
+  const button=(op,title,from='')=>financeButton('archiveOpen',title,x.id,op+'|'+from,op==='charge',b.busy);
+  return [
+    x.canCharge?button('charge','Списать '+x.price+' ¥'):'',
+    x.refundable?button('refund','Зачислить '+x.price+' ¥ за бронь'):'',
+    x.came && !x.paid && !x.mark.startsWith('вместо ') && x.mark!=='сам'?button('сам','Оплатил самостоятельно'):'',
+    !x.came && x.refundable && x.mark!=='неявка'?button('неявка','Оставить списание'):'',
+    x.from?.length?button('move','Перенести списание с другой игры'):''
+  ].join('');
+}
+function archiveSheet(o,b){
+  const g=b.st.audit,f=b.adjust,x=g.list.find(x=>x.id===f.id);
+  const after=x.net+(f.action==='charge'?-x.price:f.action==='refund'?x.price:0);
+  const show=v=>v<0?'долг '+(-v)+' ¥':v+' ¥';
+  const label={charge:'Списать '+x.price+' ¥',refund:'Зачислить '+x.price+' ¥ за бронь',move:'Перенести '+x.price+' ¥',сам:'Оплатил самостоятельно',неявка:'Оставить списание'}[f.action];
+  setHTML(o,`<div class="scrim" data-a="archiveCancel"></div><div class="sheet auditSheet" role="dialog" aria-label="Корректировка игры">
+    <div class="grab"></div><h2>${esc(label)}</h2><b>${esc(x.name)}</b> · ${dateTitle(g.date)} ${g.date.slice(0,4)}
+    ${f.action==='move'?`<label>С какой игры перенести списание<select id="archiveFrom"><option value="">Выбери исходную игру</option>${x.from.map(d=>`<option value="${d}">${dateTitle(d)} ${d.slice(0,4)}</option>`).join('')}</select></label><p class="lead">На исходную дату запишется возврат, на выбранную игру — списание. Проверь, что за исходное место платить не нужно.</p>`:''}
+    <p class="panel pad">Баланс · ${show(x.net)} → <b>${show(after)}</b></p>
+    <label>Причина для журнала<input id="archiveReason" maxlength="140" placeholder="Что подтвердилось при сверке"></label>
+    <label class="notifyChoice"><input type="checkbox" id="archiveNotify"> Уведомить игрока в Telegram</label>
+    <div class="bacts">${financeButton('archiveCancel','Отмена')}${financeButton('archiveSave','Подтвердить · '+label,'','',true)}</div></div>`);
+}
+function auditCalendar(o){
+  const {y,m,audit,selected}=S.cal,month=y+'-'+String(m+1).padStart(2,'0'),monthly=audit==='month';
+  const today=S.bal.st.today;
+  const grid=monthGrid(y,m,'auditDay',selected,d=>S.days[d]?{type:S.days[d]}:null);
+  setHTML(o,`<div class="scrim" data-a="calClose"></div><div class="sheet auditSheet" role="dialog" aria-label="Календарь сверки">
+    <div class="grab"></div><div class="calh"><button class="arw" data-a="calPrev" aria-label="Предыдущий месяц">‹</button><b>${monthTitle(y,m)}</b><button class="arw" data-a="calNext" aria-label="Следующий месяц" ${month>=today.slice(0,7)?'disabled':''}>›</button></div>
+    <div class="picktitle">${monthly?'Выбери месяц для отчёта':'Выбери игру для сверки'}</div>
+    <div class="wk">${WEEK_HEAD}</div><div class="days">${grid}</div>
+    <div class="legend"><span><i></i>игра</span><span><i class="tr"></i>тренировка</span><span><i class="today"></i>сегодня</span></div>
+    ${monthly?`<button class="btn go" data-a="monthCheck" data-id="${month}">Пересчитать месяц</button>`:'<button class="btn" data-a="calClose">Закрыть</button>'}</div>`);
+}
+function auditLoad(d,monthly=false){
+  const b=S.bal;
+  if(!b || b.busy)return;
+  if(!monthly && !d){S.cal={audit:'game',y:+b.st.today.slice(0,4),m:+b.st.today.slice(5,7)-1};renderCal();return;}
+  if(!monthly && (S.days[d]!=='игра'||d>b.st.today))return;
+  S.cal=null;b.adjust=null;b.unlocked='';b[monthly?'checkMonth':'checkDay']=d;
+  balCall('api_finance',monthly?'month':'view','',d);
+}
+
 function auditHtml(st){
   if(!st.today)return '';
   const g=st.audit,r=st.report,b=S.bal;
@@ -1653,7 +1724,7 @@ function auditHtml(st){
       return financeButton('resolve',b.armed===code?'Подтвердить · '+label:label,x.id,op+'|'+who,b.armed===code,b.busy);
     };
     const balance=v=>v<0?'долг '+(-v):'остаток '+v;
-    const options=g.locked?'':[
+    const options=g.archive && b.unlocked===g.date?archiveButtons(g,x,b):g.locked?'':[
       x.canCharge?action('charge',(x.net<x.price?'Я оплатил · ':'Списать ')+x.price+' ¥ → '+balance(x.net-x.price)+' ¥'):'',
       x.came && !x.paid && !x.mark.startsWith('вместо ')?action('сам','Оплатил сам'):'',
       x.canCharge?g.list.filter(y=>!y.came && y.refundable).map(y=>action('replace','Вместо '+y.name,y.id)).join(''):'',
@@ -1668,11 +1739,10 @@ function auditHtml(st){
       ${options?`<div class="bacts">${options}</div>`:''}</div>`;
   };
   return `<p class="sub-h">Сверка · долги ${st.debt} ¥</p><div class="panel pad">
-    <div class="bacts"><input aria-label="Дата игры" id="gameCheck" type="date" max="${st.today}" value="${g?.date||S.date||st.today}">${financeButton('gameCheck','Сверить игру','','',true,b.busy)}</div>
-    <div class="bacts"><input aria-label="Месяц" id="monthCheck" type="month" max="${st.today.slice(0,7)}" value="${r?.month||st.today.slice(0,7)}">${financeButton('monthCheck','Пересчитать месяц','','',false,b.busy)}</div>
+    ${auditPicker(st)}
     ${st.issues.length?'Не доставлено · '+esc(st.issues.join(', ')):''}</div>
     ${r?`<div class="panel pad" style="white-space:pre-wrap">${esc([r.text,...r.issues,...r.details].join('\n'))}</div>`:''}
-    ${g?`<p class="sub-h">${esc(dateTitle(g.date))} · пришли ${g.count} · проверить ${g.list.filter(x=>x.issue).length}</p><p class="lead">${g.locked?'Архив · только просмотр':'Нажми дважды для подтверждения. Замена сохраняет оплату исходного игрока.'}</p>${g.list.map(row).join('')}`:''}`;
+    ${g?`<p class="sub-h">${esc(dateTitle(g.date))} · пришли ${g.count} · проверить ${g.list.filter(x=>x.issue).length}</p><p class="lead">${g.archive?financeButton('archiveUnlock',b.unlocked===g.date?'Закрыть корректировки':'Разрешить корректировки','','',true,b.busy):g.locked?'Архив · только просмотр' :'Нажми дважды для подтверждения. Замена сохраняет оплату исходного игрока.'}</p>${g.list.map(row).join('')}`:''}`;
 }
 
 function viewBal() {
@@ -1695,7 +1765,8 @@ function viewBal() {
     return `<div class="brow${x.status === 'подтвердил' ? ' open' : ''}"><span class="nm">${esc(x.name)}${x.seat ? '<small>место занято, игрок знает</small>' : ''}</span><span class="chip ${l[0]}">${l[1]}</span></div>
       ${x.status === 'подтвердил' ? `<div class="bacts">${!x.seat?financeButton('seatOne',b.armed==='seat'+x.id?'Подтвердить покупку?':'Место куплено · '+(x.fee||st.price)+' ¥',x.id,'',true,b.busy):''}<button class="mini bad${cls('off' + x.id)}" data-a="balOff" data-id="${esc(x.id)}" ${dis}>${arm('off' + x.id, `Снять и вернуть ${x.fee||st.price} ¥?`, 'Снять бронь')}</button></div>` : ''}`;
   }).join('');
-  const people = st.players.slice().sort((x, y) => (y.member - x.member) || x.name.localeCompare(y.name, 'ru')).map(p => {
+  const emptyCount=st.players.filter(p=>!p.member).length;
+  const people = st.players.filter(p=>p.member||b.showEmpty).sort((x, y) => (y.member - x.member) || x.name.localeCompare(y.name, 'ru')).map(p => {
     const open = b.sel === p.id, canBook = p.balance >= st.price && booked[p.id] !== 'подтвердил';
     return `<button class="brow${open ? ' open' : ''}" ${b.manual ? `data-a="balSel" data-id="${esc(p.id)}"` : 'disabled'}><span class="nm">${esc(p.name)}<small>${modes[p.mode]||''}${p.debt?' · долг '+p.debt+' ¥':''}</small>${p.bot ? '' : '<small class="miss">нет в боте</small>'}</span>
         <span class="sum">${p.member ? p.balance + ' ¥' : 'без баланса'}${p.member ? `<small>${p.games ? 'на ' + gamesWord(p.games).replace('игра', 'игру') : 'на игру не хватает'}</small>` : ''}</span></button>
@@ -1725,7 +1796,8 @@ function viewBal() {
     <p class="lead">${g.closed ? 'Приём ответов закрыт, можно бронировать.' : `Бот спрашивает в субботу вечером, ответы до воскресенья ${g.closeHour}:00.`} Подтвердили: ${yes.length}</p>
     <div class="panel pad">${books || '<div class="empty">Опрос на эту игру ещё не рассылался</div>'}</div>
     <p class="sub-h">Балансы игроков</p>
-    <div class="panel pad">${people || '<div class="empty">Игроков пока нет</div>'}</div>
+    <div class="panel pad">${people || '<div class="empty">Нет игроков с историей баланса</div>'}</div>
+    ${emptyCount?`<button class="btn inline" data-a="toggleEmpty">${b.showEmpty?'Скрыть игроков без баланса':'Показать без баланса'} (${emptyCount})</button>`:''}
     <button class="btn inline" data-a="balManual">${b.manual ? 'Скрыть ручные операции' : 'Ручные операции'}</button>
     ${b.manual ? '<p class="lead" style="margin-top:10px">Для исключений: нажми на игрока выше. Измени режим записи, отправь QR, оформи бронь или внеси деньги.</p>' : ''}
     <p class="sub-h">Последние операции</p>
@@ -1807,8 +1879,29 @@ document.addEventListener('click', e => {
     case 'adminMode': balCall('api_finance','mode',id,'',t);break;
     case 'sumFinance': openBal(S.date);break;
     case 'seatOne': balArm('seat'+id,()=>balCall('api_bookingSeat',S.bal.st.game.date,id));break;
-    case 'gameCheck': balCall('api_finance','view','',$('#gameCheck').value);break;
-    case 'monthCheck': balCall('api_finance','month','',$('#monthCheck').value);break;
+    case 'toggleEmpty': S.bal.showEmpty=!S.bal.showEmpty;S.bal.sel='';S.bal.armed='';render();break;
+    case 'pickAudit': {const d=b.dataset.d;S.cal={audit:t,y:+d.slice(0,4),m:+d.slice(5,7)-1,selected:t==='game'?d:''};renderCal();break;}
+    case 'auditDay': auditLoad(b.dataset.d);break;
+    case 'gameCheck': auditLoad(id);break;
+    case 'monthCheck': auditLoad(id,true);break;
+    case 'archiveUnlock': S.bal.unlocked=S.bal.unlocked?'':S.bal.st.audit.date;render();break;
+    case 'archiveOpen': {
+      const g=S.bal.st.audit;
+      if(!g.archive || S.bal.unlocked!==g.date || S.bal.busy)break;
+      S.bal.adjust={id,action:t.split('|')[0]};renderCal();break;
+    }
+    case 'archiveCancel': S.bal.adjust=null;renderCal();break;
+    case 'archiveSave': {
+      const view=S.bal,g=view.st.audit,f=view.adjust;
+      if(!f || !g.archive || view.unlocked!==g.date || view.busy)break;
+      const x=g.list.find(x=>x.id===f.id),reason=$('#archiveReason').value.trim().replace(/\s+/g,' '),from=$('#archiveFrom')?.value||'';
+      if(f.action==='move' && !from){toast('Выбери исходную игру');break;}
+      if(reason.length<3){toast('Укажи причину корректировки');break;}
+      const opt={action:f.action,revision:x.revision,notify:$('#archiveNotify').checked,confirm:true,reason,from};
+      view.adjust=null;view.unlocked='';renderCal();
+      balCall('api_finance','archive',x.id,g.date,opt,x.net,x.price);break;
+    }
+
     case 'resolve': {
       const g=S.bal.st.audit,x=g.list.find(x=>x.id===id),[op,who]=t.split('|');
       balArm([op,id,who].join('|'),()=>balCall('api_finance',op,id,g.date,who,x.net,x.price));break;
