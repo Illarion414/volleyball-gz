@@ -1671,7 +1671,7 @@ function auditHtml(st){
     <div class="bacts"><input aria-label="Дата игры" id="gameCheck" type="date" max="${st.today}" value="${g?.date||S.date||st.today}">${financeButton('gameCheck','Сверить игру','','',true,b.busy)}</div>
     <div class="bacts"><input aria-label="Месяц" id="monthCheck" type="month" max="${st.today.slice(0,7)}" value="${r?.month||st.today.slice(0,7)}">${financeButton('monthCheck','Пересчитать месяц','','',false,b.busy)}</div>
     ${st.issues.length?'Не доставлено · '+esc(st.issues.join(', ')):''}</div>
-    ${r?`<div class="panel pad" style="white-space:pre-wrap">${esc([r.text,...r.issues,...r.details].join('\\n'))}</div>`:''}
+    ${r?`<div class="panel pad" style="white-space:pre-wrap">${esc([r.text,...r.issues,...r.details].join('\n'))}</div>`:''}
     ${g?`<p class="sub-h">${esc(dateTitle(g.date))} · пришли ${g.count} · проверить ${g.list.filter(x=>x.issue).length}</p><p class="lead">${g.locked?'Архив · только просмотр':'Нажми дважды для подтверждения. Замена сохраняет оплату исходного игрока.'}</p>${g.list.map(row).join('')}`:''}`;
 }
 
@@ -1756,7 +1756,7 @@ function myBalHtml() {
   const m = S.myBal, head = '<p class="sub-h">Баланс игр</p>';
   if (m.loading) return `${head}<div class="panel pad">Загружаю…</div>`;
   if (m.err) return `${head}<div class="panel pad"><div class="warn">${esc(m.err)}</div></div>`;
-  const bk = m.mode!=='auto' && ['не хватает баланса','спросили'].includes(m.booking?.status)?null:m.booking, bl = bk && {
+  const bk = m.mode==='self' && ['не хватает баланса','спросили'].includes(m.booking?.status)?null:m.booking, bl = bk && {
     'подтвердил': bk.seat ? `✅ Место на ${dateTitle(bk.date)} забронировано за тобой` : `✅ Бронь на ${dateTitle(bk.date)} подтверждена, Сергей занимает место`,
     'спросили': `Бот ждёт твой ответ про игру ${dateTitle(bk.date)}. Ответь в чате с ботом`,
     'Проверить списание':'Свяжись с Сергеем для сверки оплаты',
