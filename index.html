@@ -1745,6 +1745,14 @@ function auditHtml(st){
     ${g?`<p class="sub-h">${esc(dateTitle(g.date))} · пришли ${g.count} · проверить ${g.list.filter(x=>x.issue).length}</p><p class="lead">${g.archive?financeButton('archiveUnlock',b.unlocked===g.date?'Закрыть корректировки':'Разрешить корректировки','','',true,b.busy):g.locked?'Архив · только просмотр' :'Нажми дважды для подтверждения. Замена сохраняет оплату исходного игрока.'}</p>${g.list.map(row).join('')}`:''}`;
 }
 
+function debtReminder(p,st,b){
+  if(!p.debt || !p.bot)return '';
+  const check=st.requests.some(r=>r.id===p.id && r.status==='чек на проверке');
+  const blocked=p.reminded?'Сегодня уже напоминали':check?'Чек на проверке':'';
+  const confirm=b.armed==='debt:'+p.id;
+  return '<div class="bacts">'+financeButton('remindDebt',blocked||(confirm?'Отправить в Telegram · '+p.debt+' ¥?':'Напомнить о долге'),p.id,'',confirm,!!blocked||b.busy)+'</div>';
+}
+
 function viewBal() {
   const b = S.bal, st = b.st, dis = b.busy ? 'disabled' : '';
   const back = `<button class="btn" data-a="balClose">Назад</button>`;
@@ -1770,6 +1778,7 @@ function viewBal() {
     const open = b.sel === p.id, canBook = p.balance >= st.price && booked[p.id] !== 'подтвердил';
     return `<button class="brow${open ? ' open' : ''}" ${b.manual ? `data-a="balSel" data-id="${esc(p.id)}"` : 'disabled'}><span class="nm">${esc(p.name)}<small>${modes[p.mode]||''}${p.debt?' · долг '+p.debt+' ¥':''}</small>${p.bot ? '' : '<small class="miss">нет в боте</small>'}</span>
         <span class="sum">${p.member ? p.balance + ' ¥' : 'без баланса'}${p.member ? `<small>${p.games ? 'на ' + gamesWord(p.games).replace('игра', 'игру') : 'на игру не хватает'}</small>` : ''}</span></button>
+      ${debtReminder(p,st,b)}
       ${open ? `<div class="bacts">
         ${p.mode?modeButtons(p,true):''}<button class="mini${cls('qr' + p.id)}" data-a="balQr" data-id="${esc(p.id)}" ${p.bot ? dis : 'disabled'}>${arm('qr' + p.id, 'Отправить QR игроку?', `QR на пополнение, ${st.packSum} ¥`)}</button>
         ${canBook ? `<button class="mini${cls('book' + p.id)}" data-a="balBook" data-id="${esc(p.id)}" ${dis}>${arm('book' + p.id, `Списать ${st.price} ¥ и записать?`, `Бронь на ${gd}`)}</button>` : ''}
@@ -1876,6 +1885,11 @@ document.addEventListener('click', e => {
     case 'reload': load(S.date); break;
     case 'bal': openBal(); break;
     case 'myMode': changeMyMode(t);break;
+    case 'remindDebt': {
+      const p=S.bal.st.players.find(x=>x.id===id);
+      if(p && p.debt>0)balArm('debt:'+id,()=>balCall('api_finance','remindDebt',id,'','',p.debt));
+      break;
+    }
     case 'adminMode': balCall('api_finance','mode',id,'',t);break;
     case 'sumFinance': openBal(S.date);break;
     case 'seatOne': balArm('seat'+id,()=>balCall('api_bookingSeat',S.bal.st.game.date,id));break;
