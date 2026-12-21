@@ -1691,7 +1691,8 @@ function archiveSheet(o,b){
     ${f.action==='move'?`<label>С какой игры перенести списание<select id="archiveFrom"><option value="">Выбери исходную игру</option>${x.from.map(d=>`<option value="${d}">${dateTitle(d)} ${d.slice(0,4)}</option>`).join('')}</select></label><p class="lead">На исходную дату запишется возврат, на выбранную игру — списание. Проверь, что за исходное место платить не нужно.</p>`:''}
     <p class="panel pad">Баланс · ${show(x.net)} → <b>${show(after)}</b></p>
     <label>Причина для журнала<input id="archiveReason" maxlength="140" placeholder="Что подтвердилось при сверке"></label>
-    <label class="notifyChoice"><input type="checkbox" id="archiveNotify"> Уведомить игрока в Telegram</label>
+    <label class="notifyChoice"><input type="checkbox" id="archiveNotify"> Уведомить игрока в Telegram сразу</label>
+    ${after<0?'<p class="lead">По долгу бот автоматически напомнит игроку даже без галочки.</p>':''}
     <div class="bacts">${financeButton('archiveCancel','Отмена')}${financeButton('archiveSave','Подтвердить · '+label,'','',true)}</div></div>`);
 }
 function auditCalendar(o){
@@ -1746,11 +1747,14 @@ function auditHtml(st){
 }
 
 function debtReminder(p,st,b){
-  if(!p.debt || !p.bot)return '';
+  if(!p.debt)return '';
   const check=st.requests.some(r=>r.id===p.id && r.status==='чек на проверке');
+  const info=check?'Напоминания приостановлены до проверки чека':p.debtStatus;
+  const status=info?'<p class="lead">'+esc(info)+'</p>':'';
+  if(!p.bot)return status;
   const blocked=p.reminded?'Сегодня уже напоминали':check?'Чек на проверке':'';
   const confirm=b.armed==='debt:'+p.id;
-  return '<div class="bacts">'+financeButton('remindDebt',blocked||(confirm?'Отправить в Telegram · '+p.debt+' ¥?':'Напомнить о долге'),p.id,'',confirm,!!blocked||b.busy)+'</div>';
+  return status+'<div class="bacts">'+financeButton('remindDebt',blocked||(confirm?'Отправить в Telegram · '+p.debt+' ¥?':'Напомнить о долге'),p.id,'',confirm,!!blocked||b.busy)+'</div>';
 }
 
 function viewBal() {
